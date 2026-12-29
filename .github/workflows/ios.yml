@@ -1,0 +1,103 @@
+
+name: Build Earthralley IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup XcodeGen
+        run: brew install xcodegen
+
+      - name: Prepare project
+        run: |
+          mkdir -p Earthralley/Sources
+          mkdir -p Earthralley/Resources
+
+          cp Earthralley.html Earthralley/Resources/index.html
+
+          cat > Earthralley/Sources/EarthralleyApp.swift <<'EOF'
+          import SwiftUI
+          import WebKit
+
+          @main
+          struct EarthralleyApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      GameView()
+                          .ignoresSafeArea()
+                  }
+              }
+          }
+
+          struct GameView: UIViewRepresentable {
+              func makeUIView(context: Context) -> WKWebView {
+                  let webView = WKWebView()
+                  webView.scrollView.isScrollEnabled = true
+
+                  if let url = Bundle.main.url(forResource: "index", withExtension: "html") {
+                      webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                  }
+
+                  return webView
+              }
+
+              func updateUIView(_ webView: WKWebView, context: Context) {}
+          }
+          EOF
+
+          cat > project.yml <<'EOF'
+          name: Earthralley
+          options:
+            bundleIdPrefix: com.toprak
+          settings:
+            base:
+              IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+              SWIFT_VERSION: "5.0"
+          targets:
+            Earthralley:
+              type: application
+              platform: iOS
+              sources:
+                - path: Earthralley/Sources
+              resources:
+                - path: Earthralley/Resources
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.toprak.earthralley
+                  GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_CFBundleDisplayName: Earthralley
+                  TARGETED_DEVICE_FAMILY: "1,2"
+          EOF
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app
+        run: |
+          xcodebuild \
+            -project Earthralley.xcodeproj \
+            -scheme Earthralley \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Earthralley.app Payload/
+          zip -r Earthralley.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Earthralley-IPA
+          path: Earthralley.ipa
